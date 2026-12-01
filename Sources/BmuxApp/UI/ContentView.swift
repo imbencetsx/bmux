@@ -37,6 +37,7 @@ struct ContentView: View {
     @EnvironmentObject private var hosts: PaneHostStore
     @EnvironmentObject private var settings: AppSettingsStore
     @State private var chromeHoveredWorkspaceID: UUID?
+    @State private var isFullScreen = false
 
     private var ops: TerminalOps {
         TerminalOps(manager: manager, hosts: hosts)
@@ -81,25 +82,28 @@ struct ContentView: View {
         .background(BmuxTheme.windowFill(settings: settings.applied, scheme: scheme))
         .toolbar(removing: .sidebarToggle)
         .toolbar {
-            if !manager.sidebarVisible {
+            if !isFullScreen {
+                if !manager.sidebarVisible {
+                    ToolbarItem(placement: .navigation) {
+                        SidebarToolbarButton(isVisible: false, toggle: manager.toggleSidebar)
+                            .hideToolbarPlatter(BmuxTheme.chromeIsTranslucent(settings: settings.applied))
+                    }
+                }
                 ToolbarItem(placement: .navigation) {
-                    SidebarToolbarButton(isVisible: false, toggle: manager.toggleSidebar)
+                    newWorkspaceMenu
                         .hideToolbarPlatter(BmuxTheme.chromeIsTranslucent(settings: settings.applied))
                 }
-            }
-            ToolbarItem(placement: .navigation) {
-                newWorkspaceMenu
-                    .hideToolbarPlatter(BmuxTheme.chromeIsTranslucent(settings: settings.applied))
-            }
-            if let ws = manager.active,
-               let detail = manager.detail(for: ws.id),
-               let tab = detail.activeTab {
-                ToolbarItem(placement: .principal) {
-                    titlebarStatus(workspace: ws, tab: tab)
-                        .hideToolbarPlatter(BmuxTheme.chromeIsTranslucent(settings: settings.applied))
+                if let ws = manager.active,
+                   let detail = manager.detail(for: ws.id),
+                   let tab = detail.activeTab {
+                    ToolbarItem(placement: .principal) {
+                        titlebarStatus(workspace: ws, tab: tab)
+                            .hideToolbarPlatter(BmuxTheme.chromeIsTranslucent(settings: settings.applied))
+                    }
                 }
             }
         }
+        .toolbar(isFullScreen ? .hidden : .visible, for: .windowToolbar)
         .toolbarBackground(
             BmuxTheme.chromeFill(settings: settings.applied, scheme: scheme),
             for: .windowToolbar
@@ -117,6 +121,9 @@ struct ContentView: View {
             )
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+            FullScreenObserver(isFullScreen: $isFullScreen)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .onAppear { ops.ensureHosts(); updateWindowTitle(); applyFramePolicy() }
         .onChange(of: manager.details) { _, _ in ops.ensureHosts() }
@@ -187,7 +194,7 @@ struct ContentView: View {
                     isWorkspaceActive: isActive
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea(.container, edges: .bottom)
+                .ignoresSafeArea(.container, edges: isFullScreen ? [.top, .bottom] : .bottom)
                 .overlay(alignment: .top) {
                     controlRow(ws: ws, detail: detail)
                         .opacity(chromeHoveredWorkspaceID == ws.id && isActive ? 1 : 0)
@@ -305,4 +312,101 @@ struct ContentView: View {
         window.setFrame(frame, display: true, animate: true)
     }
 
+}
+
+/// Tracks native macOS fullscreen transitions on the hosting `NSWindow`
+/// so `ContentView` can hide the window toolbar and expand the terminal
+/// to fill the entire screen.
+private struct FullScreenObserver: NSViewRepresentable {
+    @Binding var isFullScreen: Bool
+
+    func makeNSView(context: Context) -> ObserverView {
+        ObserverView(isFullScreen: $isFullScreen)
+    }
+
+    func updateNSView(_ view: ObserverView, context: Context) {
+        view.isFullScreen = $isFullScreen
+    }
+
+    final class ObserverView: NSView {
+        var isFullScreen: Binding<Bool>
+        private weak var observedWindow: NSWindow?
+
+        init(isFullScreen: Binding<Bool>) {
+            self.isFullScreen = isFullScreen
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window !== observedWindow else { return }
+            NotificationCenter.default.removeObserver(self)
+            observedWindow = window
+            guard let window else { return }
+
+            let center = NotificationCenter.default
+            center.addObserver(
+                self,
+                selector: #selector(willEnterFullScreen),
+                name: NSWindow.willEnterFullScreenNotification,
+                object: window
+            )
+            center.addObserver(
+                self,
+                selector: #selector(didEnterFullScreen),
+                name: NSWindow.didEnterFullScreenNotification,
+                object: window
+            )
+            center.addObserver(
+                self,
+                selector: #selector(willExitFullScreen),
+                name: NSWindow.willExitFullScreenNotification,
+                object: window
+            )
+            center.addObserver(
+                self,
+                selector: #selector(didExitFullScreen),
+                name: NSWindow.didExitFullScreenNotification,
+                object: window
+            )
+
+            let current = window.styleMask.contains(.fullScreen)
+            if isFullScreen.wrappedValue != current {
+                DispatchQueue.main.async { [weak self] in
+                    self?.isFullScreen.wrappedValue = current
+                }
+            }
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        @objc private func willEnterFullScreen(_ note: Notification) {
+            setFullScreen(true)
+        }
+
+        @objc private func didEnterFullScreen(_ note: Notification) {
+            setFullScreen(true)
+        }
+
+        @objc private func willExitFullScreen(_ note: Notification) {
+            setFullScreen(false)
+        }
+
+        @objc private func didExitFullScreen(_ note: Notification) {
+            setFullScreen(false)
+        }
+
+        private func setFullScreen(_ value: Bool) {
+            if isFullScreen.wrappedValue != value {
+                isFullScreen.wrappedValue = value
+            }
+        }
+    }
 }

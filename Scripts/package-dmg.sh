@@ -10,13 +10,19 @@ VOLNAME="[bmux]"
 
 # Prepare toolchain fixes for CommandLineTools manifest & bridging header bugs
 FIX_DIR="$(pwd)/.build/manifest-fix"
-if [ ! -d "$FIX_DIR/ManifestAPI" ]; then
-    mkdir -p "$FIX_DIR/ManifestAPI"
-    CLT_MANIFEST_DIR="$(xcode-select -p)/usr/lib/swift/pm/ManifestAPI"
-    if [ -d "$CLT_MANIFEST_DIR" ]; then
+# Only Command Line Tools ship ManifestAPI here; full Xcode keeps it inside the
+# toolchain and needs no override. Pointing SwiftPM at an empty copy breaks the
+# manifest build, so validate the copy rather than trusting a (cached) directory.
+CLT_MANIFEST_DIR="$(xcode-select -p)/usr/lib/swift/pm/ManifestAPI"
+if [ -d "$CLT_MANIFEST_DIR" ]; then
+    if [ ! -d "$FIX_DIR/ManifestAPI/PackageDescription.swiftmodule" ]; then
+        rm -rf "$FIX_DIR/ManifestAPI"
+        mkdir -p "$FIX_DIR/ManifestAPI"
         cp -R "$CLT_MANIFEST_DIR"/* "$FIX_DIR/ManifestAPI/"
         rm -f "$FIX_DIR/ManifestAPI"/PackageDescription.swiftmodule/*.private.swiftinterface
     fi
+else
+    rm -rf "$FIX_DIR/ManifestAPI"
 fi
 if [ ! -f "$FIX_DIR/vfs.yaml" ]; then
     mkdir -p "$FIX_DIR"
@@ -42,7 +48,9 @@ if [ ! -f "$FIX_DIR/vfs.yaml" ]; then
 EOF
 fi
 
-export SWIFTPM_CUSTOM_LIBS_DIR="$FIX_DIR"
+if [ -d "$FIX_DIR/ManifestAPI" ]; then
+    export SWIFTPM_CUSTOM_LIBS_DIR="$FIX_DIR"
+fi
 EXTRA_SWIFTC_FLAGS=""
 if [ -f "$FIX_DIR/vfs.yaml" ]; then
     EXTRA_SWIFTC_FLAGS="-Xswiftc -vfsoverlay -Xswiftc $FIX_DIR/vfs.yaml"
