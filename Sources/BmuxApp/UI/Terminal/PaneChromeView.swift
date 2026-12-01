@@ -54,9 +54,14 @@ struct PaneChromeView: View {
                 if let host, sshIssue == nil, pane.status == .connected {
                     LivePaneContent(host: host, visible: visible, autoFocus: isFocused, onFocus: onFocus)
                 } else if sshIssue == nil, pane.status == .connected {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(BmuxTheme.surfaceFill(settings: settings.applied, scheme: scheme))
+                    // Panes of never-visited workspaces sit here, hidden;
+                    // an indeterminate spinner would animate every frame
+                    // behind opacity 0. Only spin while actually shown.
+                    Group {
+                        if visible { ProgressView() } else { Color.clear }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(BmuxTheme.surfaceFill(settings: settings.applied, scheme: scheme))
                 } else {
                     statusOverlay
                 }
@@ -126,13 +131,13 @@ struct PaneChromeView: View {
 
     private func syncVisibility() {
         guard let host else { return }
-        // Keep the Ghostty surface mounted and display-visible even while its
-        // workspace/tab is behind another one. Toggling this flag off/on can
-        // reinitialize SSH/TUI surfaces and makes a split look reset when
-        // switching back. The surrounding SwiftUI stack already controls
-        // opacity and hit testing, so inactive panes cannot receive input.
+        // Background panes stay mounted (grid, scrollback, PTY untouched) but
+        // are reported occluded: Ghostty stops drawing them and releases the
+        // display link, so an idle background tab costs no GPU frames. The
+        // engine keeps draining output while occluded (see the wrapper's
+        // wakeup observer), and the surface is never rebuilt by this flag.
         let wasVisible = host.state.isSurfaceVisible
-        host.state.isSurfaceVisible = true
+        if wasVisible != visible { host.state.isSurfaceVisible = visible }
         if visible, !wasVisible {
             host.state.attachedPlatformView?.fitToSize()
         }

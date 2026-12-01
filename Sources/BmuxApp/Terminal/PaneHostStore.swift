@@ -75,10 +75,10 @@ final class PaneHost: ObservableObject {
         if directoryFile != nil || commandFile != nil {
             var previousDirectory: String?
             var previousCommand: String?
-            @Sendable func read(_ path: String?) -> String? {
-                guard let path, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
-                return try? JSONDecoder().decode(String.self, from: data)
-            }
+            // Idle panes poll cheaply: one stat per file, and the file is
+            // only read and decoded when its modification stamp changes.
+            let reader = MetadataFileReader()
+            @Sendable func read(_ path: String?) -> String? { reader.readIfChanged(path) }
             let timer = Timer(timeInterval: 0.5, repeats: true) { _ in
                 MainActor.assumeIsolated {
                     if let directory = read(directoryFile), directory.hasPrefix("/"), directory != previousDirectory {
@@ -99,6 +99,26 @@ final class PaneHost: ObservableObject {
             guard let path, !path.isEmpty else { return }
             onCwd(path)
         }
+    }
+}
+
+/// Reads a small JSON-string metadata file written atomically by
+/// `bmux-launch`, skipping the read and decode while its mtime is unchanged.
+private final class MetadataFileReader: @unchecked Sendable {
+    // Only touched from the main run loop timer.
+    private var stamps: [String: timespec] = [:]
+
+    func readIfChanged(_ path: String?) -> String? {
+        guard let path else { return nil }
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        let stamp = info.st_mtimespec
+        if let old = stamps[path], old.tv_sec == stamp.tv_sec, old.tv_nsec == stamp.tv_nsec {
+            return nil
+        }
+        stamps[path] = stamp
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        return try? JSONDecoder().decode(String.self, from: data)
     }
 }
 
