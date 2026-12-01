@@ -33,9 +33,9 @@ final class PaneHost: ObservableObject {
     let bornAt = Date()
 
     private var cwdSink: AnyCancellable?
-    private var metadataTimer: Timer?
+    private nonisolated(unsafe) var metadataTimer: Timer?
 
-    isolated deinit { metadataTimer?.invalidate() }
+    deinit { metadataTimer?.invalidate() }
 
     init(
         launch: Launch,
@@ -49,7 +49,9 @@ final class PaneHost: ObservableObject {
         self.paneID = launch.paneID
         self.generation = generation
         self.controller = controller
-        self.terminalView = BmuxTerminalView(frame: .zero)
+        let terminalView = BmuxTerminalView(frame: .zero)
+        terminalView.paneID = launch.paneID
+        self.terminalView = terminalView
         let state = TerminalViewState(controller: controller)
         // A nil command falls back to ghostty's default shell lookup.
         // Resize coalescing comes from settings so alt-screen
